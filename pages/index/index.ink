@@ -8,7 +8,7 @@
 <script setup>
 import wx from 'wx';
 import { request, getToken, STATE_MARK } from '../../lib/api.js';
-import { navKeyDown, navKeyUp, windowStart } from '../../lib/nav.js';
+import { navKeyDown, navKeyUp, windowStart, activateOnce } from '../../lib/nav.js';
 
 const REFRESH_MS = 6000;
 const VISIBLE = 6;
@@ -107,13 +107,13 @@ export default {
   },
 
   onKeyUp(event) {
-    navKeyUp(event);
+    navKeyUp(this, event);
   },
 
   tapRow(event) {
     const id = event.currentTarget.dataset.id;
     const i = (this.items || []).findIndex((x) => x.id === id);
-    if (i >= 0) this.navActivate(i);
+    if (i >= 0) activateOnce(() => this.navActivate(i));
   },
 };
 </script>
@@ -130,7 +130,6 @@ export default {
         ink:for="{{ rows }}"
         ink:key="id"
         data-id="{{ item.id }}"
-        bindtap="tapRow"
       >
         <text class="mark">{{ item.on ? '▶' : item.mark }}</text>
         <text class="name">{{ item.label }}</text>

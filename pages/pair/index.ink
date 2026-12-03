@@ -56,8 +56,8 @@ export default {
   },
 
   onKeyUp(event) {
-    // 연결 화면에서는 탭(Enter/GlobalHook)하면 새 코드를 받는다
-    if (event && (event.code === 'Enter' || event.code === 'GlobalHook')) {
+    // 연결 화면에서는 탭(Enter)하면 새 코드를 받는다. 닿는 순간 신호(GlobalHook)는 무시
+    if (event && event.code === 'Enter') {
       if (event.preventDefault) event.preventDefault();
       this.begin();
     }
@@ -86,7 +86,7 @@ export default {
     <text class="title">Alive 연결</text>
     <text class="code">{{ code }}</text>
     <text class="msg">{{ message }}</text>
-    <button class="act" bindtap="begin"><text>새 코드</text></button>
+    <button class="act"><text>새 코드</text></button>
   </view>
 </page>
 

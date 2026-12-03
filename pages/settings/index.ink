@@ -8,7 +8,7 @@
 <script setup>
 import wx from 'wx';
 import { request, setToken } from '../../lib/api.js';
-import { navKeyDown, navKeyUp } from '../../lib/nav.js';
+import { navKeyDown, navKeyUp, activateOnce } from '../../lib/nav.js';
 
 const ROWS = [
   { key: 'enabled', label: '알림 전체' },
@@ -98,7 +98,7 @@ export default {
   },
 
   onKeyUp(event) {
-    navKeyUp(event);
+    navKeyUp(this, event);
   },
 
   tapRow(event) {
@@ -106,7 +106,7 @@ export default {
     const i = ROWS.findIndex((r) => r.key === key);
     if (i >= 0) {
       this.navSelect(i);
-      this.navActivate(i);
+      activateOnce(() => this.navActivate(i));
     }
   },
 };
@@ -120,7 +120,6 @@ export default {
       ink:for="{{ rows }}"
       ink:key="key"
       data-key="{{ item.key }}"
-      bindtap="tapRow"
     >
       <text class="label">{{ item.label }}</text>
       <text class="val">{{ item.val }}</text>

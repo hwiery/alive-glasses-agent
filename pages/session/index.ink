@@ -17,7 +17,7 @@
 <script setup>
 import wx from 'wx';
 import { request } from '../../lib/api.js';
-import { navKeyDown, navKeyUp } from '../../lib/nav.js';
+import { navKeyDown, navKeyUp, activateOnce } from '../../lib/nav.js';
 
 const REFRESH_MS = 5000;
 
@@ -161,13 +161,13 @@ export default {
   },
 
   onKeyUp(event) {
-    navKeyUp(event);
+    navKeyUp(this, event);
   },
 
   tapAction(event) {
     const id = event.currentTarget.dataset.id;
     const i = this.data.actions.findIndex((a) => a.id === id);
-    if (i >= 0) this.navActivate(i);
+    if (i >= 0) activateOnce(() => this.navActivate(i));
   },
 
   async act(path, body, doneText) {
@@ -270,7 +270,6 @@ export default {
         ink:for="{{ actions }}"
         ink:key="id"
         data-id="{{ item.id }}"
-        bindtap="tapAction"
       >
         <text>{{ item.label }}</text>
       </view>
