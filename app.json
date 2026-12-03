@@ -1,12 +1,16 @@
 {
   "pages": [
+    "pages/splash/index",
     "pages/index/index",
     "pages/session/index",
     "pages/settings/index",
     "pages/pair/index"
   ],
   "window": {
-    "navigationBarTitleText": "Alive"
+    "navigationBarTitleText": "세션"
   },
-  "permissions": ["RECORD_AUDIO", "INTERNET"]
+  "permissions": [
+    "RECORD_AUDIO",
+    "INTERNET"
+  ]
 }

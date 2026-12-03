@@ -119,7 +119,7 @@ export default {
 <page>
   <view class="page">
     <view class="head">
-      <view class="brand"><text class="title">Alive</text><text class="ver">{{ version }}</text></view>
+      <view class="brand"><text class="title">세션</text><text class="ver">{{ version }}</text></view>
       <text class="status {{ hot ? 'hot' : '' }}">{{ status }}</text>
     </view>
     <view
@@ -169,7 +169,7 @@ export default {
 }
 .ver {
   margin-left: 6px;
-  font-size: 10px;
+  font-size: 12px;
   color: rgba(64, 255, 94, 0.45);
 }
 .status {

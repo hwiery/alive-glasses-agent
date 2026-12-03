@@ -84,7 +84,7 @@ export default {
 
 <page>
   <view class="page">
-    <text class="title">Alive 연결 {{ version }}</text>
+    <text class="title">세션 연결 {{ version }}</text>
     <text class="code">{{ code }}</text>
     <text class="msg">{{ message }}</text>
     <button class="act"><text>새 코드</text></button>
