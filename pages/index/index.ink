@@ -9,11 +9,13 @@
 import wx from 'wx';
 import { request, getToken, VERSION } from '../../lib/api.js';
 import { navKeyDown, navKeyUp, windowStart, activateOnce } from '../../lib/nav.js';
+import { listen } from '../../lib/voice.js';
 
 // 보이는 동안만 3초마다 새로고침 (배터리)
 const REFRESH_MS = 3000;
 const VISIBLE = 5;
 const SETTINGS_ID = '__settings';
+const VOICE_ID = '__voice';
 // 모바일 상태 점: 승인·입력 대기·오류·작업 중은 채운 점, 대기 중은 빈 점, 시작 중은 점선
 const DOT = { approval: '●', waiting: '●', error: '●', working: '●', idle: '○', starting: '◌' };
 
@@ -39,6 +41,7 @@ export default {
 
   onHide() {
     this.stopTimer();
+    if (this.voice) { this.voice.cancel(); this.voice = null; }
   },
 
   onUnload() {
@@ -66,6 +69,7 @@ export default {
         meta: s.project + ' · ' + s.ago,
         title: s.title,
       }));
+      items.unshift({ id: VOICE_ID, dot: '🎤', hot: false, stateText: '말로 찾기', tool: '', meta: '', title: '"nordic 열어" · "승인 필요한 거"' });
       items.push({ id: SETTINGS_ID, dot: '', hot: false, stateText: '설정', tool: '', meta: '', title: '알림 켜기·끄기' });
       this.items = items;
       let sel = this.selId ? items.findIndex((x) => x.id === this.selId) : 0;
@@ -73,7 +77,7 @@ export default {
       const waiting = items.filter((x) => x.hot).length;
       this.setData({
         hot: waiting > 0,
-        status: waiting ? '응답 필요 ' + waiting : '세션 ' + (items.length - 1),
+        status: waiting ? '응답 필요 ' + waiting : '세션 ' + (items.length - 2),
       });
       this.navSelect(sel);
     } catch (e) {
@@ -102,8 +106,36 @@ export default {
   navActivate(i) {
     const item = (this.items || [])[i];
     if (!item) return;
+    if (item.id === VOICE_ID) { this.voiceFind(); return; }
     if (item.id === SETTINGS_ID) wx.navigateTo({ url: '/pages/settings/index' });
     else wx.navigateTo({ url: '/pages/session/index?sessionId=' + item.id });
+  },
+
+  /** 말로 세션 찾기: 듣고 → Mac 이 명령을 해석 → 해당 세션 열기 */
+  voiceFind() {
+    this.stopTimer();
+    this.setData({ status: '🎤 듣는 중 · 말한 뒤 탭' });
+    this.voice = listen({
+      onState: (s) => this.setData({ status: s === 'transcribing' ? '받아쓰는 중' : s === 'recording' ? '🎤 녹음 중 · 말한 뒤 탭' : '🎤 듣는 중 · 말한 뒤 탭' }),
+      onText: async (text) => {
+        this.voice = null;
+        this.setData({ status: '"' + text + '"' });
+        try {
+          const r = await request('/api/command', { method: 'POST', body: { text } });
+          if (r.action === 'open') wx.navigateTo({ url: '/pages/session/index?sessionId=' + r.id });
+          else if (r.action === 'settings') wx.navigateTo({ url: '/pages/settings/index' });
+          else this.setData({ status: r.reason || '찾지 못했습니다' });
+        } catch (e) {
+          this.setData({ status: '실패: ' + (e.message || '') });
+        }
+        this.timer = setInterval(() => this.load(), REFRESH_MS);
+      },
+      onError: (msg) => {
+        this.voice = null;
+        this.setData({ status: msg });
+        this.timer = setInterval(() => this.load(), REFRESH_MS);
+      },
+    });
   },
 
   onKeyDown(event) {
@@ -111,6 +143,12 @@ export default {
   },
 
   onKeyUp(event) {
+    // 듣는 중 탭 = 말 끝
+    if (this.voice && event && event.code === 'Enter') {
+      if (event.preventDefault) event.preventDefault();
+      this.voice.stop();
+      return;
+    }
     navKeyUp(this, event);
   },
 };

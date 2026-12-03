@@ -1,7 +1,7 @@
 <script def>
 {
   "navigationBarTitleText": "세션",
-  "description": "모바일 open-alive 처럼 세션의 터미널 화면을 보여 주고, 허용·거부·말로 답하기를 한다.",
+  "description": "세션의 터미널 화면(최근 200줄)을 스크롤해서 보고, 탭으로 메뉴를 열어 허용·거부·말로 답하기를 한다.",
   "schema": {
     "data": {
       "type": "object",
@@ -17,32 +17,14 @@
 <script setup>
 import wx from 'wx';
 import { request } from '../../lib/api.js';
-import { navKeyDown, navKeyUp } from '../../lib/nav.js';
+import { listen } from '../../lib/voice.js';
 
-// 보이는 동안만 2초마다 새로고침 (말하는 중에는 멈춤)
+// 보이는 동안만 2초마다 새로고침 (메뉴·말하기 중에는 멈춤)
 const REFRESH_MS = 2000;
+// 한 화면에 보이는 터미널 줄 수, 한 번 쓸 때 움직이는 줄 수
+const VIEW_LINES = 15;
+const STEP = 7;
 
-const ACTIONS = {
-  waiting: [
-    { id: 'approve', label: '허용' },
-    { id: 'deny', label: '거부' },
-    { id: 'speak', label: '말하기' },
-  ],
-  reply: [
-    { id: 'speak', label: '말로 지시' },
-  ],
-  view: [],
-  confirm: [
-    { id: 'send', label: '보내기' },
-    { id: 'retry', label: '다시' },
-    { id: 'cancel', label: '취소' },
-  ],
-  listening: [
-    { id: 'cancel', label: '그만 듣기' },
-  ],
-};
-
-// 앞 공백이 접히지 않게 줄바꿈 없는 공백으로
 function keepIndent(line) {
   const m = /^ +/.exec(line);
   return m ? ' '.repeat(m[0].length) + line.slice(m[0].length) : (line || ' ');
@@ -54,17 +36,23 @@ export default {
     title: '',
     sub: '',
     waiting: false,
-    lines: [],
     canReply: false,
-    voice: 'idle',
+    lines: [],
+    pos: '',
+    // view: 보기(쓸기=스크롤, 탭=메뉴) / menu / voice / confirm
+    mode: 'view',
+    voiceState: '',
     heard: '',
     notice: '',
+    hint: '',
     actions: [],
     sel: 0,
   },
 
   onLoad(query) {
     const sessionId = (query && (query.sessionId || query.id)) || '';
+    this.all = [];
+    this.offset = 0; // 맨 아래에서 몇 줄 위인지 (0 = 맨 아래)
     this.setData({ sessionId });
   },
 
@@ -72,7 +60,7 @@ export default {
     this.load();
     this.stopTimer();
     this.timer = setInterval(() => {
-      if (this.data.voice === 'idle') this.load();
+      if (this.data.mode === 'view') this.load();
     }, REFRESH_MS);
   },
 
@@ -93,44 +81,31 @@ export default {
 
   cleanup() {
     this.stopTimer();
-    if (this.recognition) {
-      try { this.recognition.abort(); } catch (e) { /* 이미 끝남 */ }
-      this.recognition = null;
+    if (this.voice) {
+      this.voice.cancel();
+      this.voice = null;
     }
-  },
-
-  refreshActions() {
-    let key;
-    if (this.data.voice === 'confirm') key = 'confirm';
-    else if (this.data.voice === 'listening') key = 'listening';
-    else if (this.data.canReply && this.data.waiting) key = 'waiting';
-    else if (this.data.canReply) key = 'reply';
-    else key = 'view';
-    const actions = ACTIONS[key];
-    const sel = key === this.actionKey ? Math.min(this.data.sel, Math.max(0, actions.length - 1)) : 0;
-    this.actionKey = key;
-    this.setData({ actions: actions.map((a, i) => ({ ...a, on: i === sel })), sel });
   },
 
   async load() {
     if (this.loading) return;
     if (!this.data.sessionId) {
       this.setData({ notice: '세션 정보가 없습니다' });
-      this.refreshActions();
       return;
     }
     this.loading = true;
     try {
       const d = await request('/api/sessions/' + this.data.sessionId);
       const screen = d.glassScreen && d.glassScreen.length ? d.glassScreen : (d.glassText || '').split('\n');
+      this.all = screen;
       this.setData({
         title: d.title || d.label,
         sub: d.project + ' · ' + d.stateText + (d.tool && d.state === 'waiting' ? ' · ' + d.tool : ''),
         waiting: d.state === 'waiting',
-        lines: screen.map((t, i) => ({ k: i, t: keepIndent(t) })),
         canReply: d.canReply,
         notice: d.canReply ? '' : (d.viewOnlyReason || '입력할 터미널 없음') + ' · 보기만 가능',
       });
+      this.render();
     } catch (e) {
       if (e.status === 401) {
         wx.redirectTo({ url: '/pages/pair/index' });
@@ -140,40 +115,98 @@ export default {
     } finally {
       this.loading = false;
     }
-    this.refreshActions();
   },
 
-  navCount() {
-    return this.data.actions.length;
+  /** 스크롤 위치에 맞춰 보이는 줄과 아래 안내를 그린다 */
+  render() {
+    const all = this.all || [];
+    const maxOffset = Math.max(0, all.length - VIEW_LINES);
+    this.offset = Math.min(Math.max(0, this.offset), maxOffset);
+    const end = all.length - this.offset;
+    const start = Math.max(0, end - VIEW_LINES);
+    const lines = all.slice(start, end).map((t, i) => ({ k: start + i, t: keepIndent(t) }));
+    let hint;
+    if (this.data.mode === 'view') {
+      hint = this.data.waiting && this.data.canReply ? '승인 필요 · 탭하면 허용/거부' : '탭: 메뉴 · 쓸기: 스크롤';
+    } else hint = '';
+    this.setData({
+      lines,
+      pos: all.length > VIEW_LINES ? (this.offset ? '↑' + this.offset + '줄 위' : '맨 아래') : '',
+      hint,
+    });
   },
 
-  navSelect(sel) {
+  openMenu() {
+    let actions;
+    if (this.data.canReply && this.data.waiting) {
+      actions = [{ id: 'approve', label: '허용' }, { id: 'deny', label: '거부' }, { id: 'speak', label: '말하기' }, { id: 'close', label: '닫기' }];
+    } else if (this.data.canReply) {
+      actions = [{ id: 'speak', label: '말로 지시' }, { id: 'bottom', label: '맨 아래로' }, { id: 'close', label: '닫기' }];
+    } else {
+      actions = [{ id: 'bottom', label: '맨 아래로' }, { id: 'close', label: '닫기' }];
+    }
+    this.showActions('menu', actions);
+  },
+
+  showActions(mode, actions) {
+    this.setData({ mode, sel: 0, actions: actions.map((a, i) => ({ ...a, on: i === 0 })) });
+    this.render();
+  },
+
+  closeMenu() {
+    this.setData({ mode: 'view', actions: [], sel: 0 });
+    this.render();
+  },
+
+  moveSel(delta) {
+    const n = this.data.actions.length;
+    if (!n) return;
+    const sel = (this.data.sel + delta + n) % n;
     this.setData({ sel, actions: this.data.actions.map((a, i) => ({ ...a, on: i === sel })) });
   },
 
-  navActivate(i) {
-    const a = this.data.actions[i];
+  runAction() {
+    const a = this.data.actions[this.data.sel];
     if (!a) return;
-    if (a.id === 'approve') this.act('approve', {}, '허용했습니다');
-    else if (a.id === 'deny') this.act('deny', {}, '거부했습니다');
+    if (a.id === 'approve') { this.closeMenu(); this.act('approve', {}, '허용했습니다'); }
+    else if (a.id === 'deny') { this.closeMenu(); this.act('deny', {}, '거부했습니다'); }
     else if (a.id === 'speak') this.speak();
+    else if (a.id === 'bottom') { this.offset = 0; this.closeMenu(); }
+    else if (a.id === 'close') this.closeMenu();
     else if (a.id === 'send') this.sendHeard();
-    else if (a.id === 'retry') this.retry();
+    else if (a.id === 'retry') this.speak();
     else if (a.id === 'cancel') this.cancelVoice();
   },
 
-  onKeyDown(event) {
-    navKeyDown(this, event);
-  },
-
   onKeyUp(event) {
-    navKeyUp(this, event);
+    const code = event && event.code;
+    if (code !== 'ArrowUp' && code !== 'ArrowDown' && code !== 'Enter') return;
+    if (event.preventDefault) event.preventDefault();
+    const now = Date.now();
+    if (code === 'Enter' && now - (this.lastEnter || 0) < 600) return;
+    if (code === 'Enter') this.lastEnter = now;
+    const mode = this.data.mode;
+    if (mode === 'view') {
+      if (code === 'Enter') this.openMenu();
+      else {
+        // 아래로 쓸기 = 최신 쪽, 위로 쓸기 = 이전 내용
+        this.offset += code === 'ArrowUp' ? STEP : -STEP;
+        this.render();
+      }
+    } else if (mode === 'voice') {
+      // 듣는 중 탭 = 말 끝 (녹음이면 받아쓰기로 넘어감)
+      if (code === 'Enter' && this.voice) this.voice.stop();
+    } else {
+      if (code === 'Enter') this.runAction();
+      else this.moveSel(code === 'ArrowDown' ? 1 : -1);
+    }
   },
 
   async act(path, body, doneText) {
     try {
       await request('/api/sessions/' + this.data.sessionId + '/' + path, { method: 'POST', body: body || {} });
       this.setData({ notice: doneText });
+      this.offset = 0;
       setTimeout(() => this.load(), 800);
     } catch (e) {
       this.setData({ notice: '실패: ' + (e.message || '') });
@@ -181,70 +214,42 @@ export default {
   },
 
   speak() {
-    if (typeof SpeechRecognition === 'undefined') {
-      this.setData({ notice: '이 기기는 음성 인식을 지원하지 않습니다' });
-      return;
-    }
-    let r;
-    try {
-      r = new SpeechRecognition();
-      r.lang = 'ko-KR';
-      r.interimResults = false;
-      r.maxAlternatives = 1;
-    } catch (e) {
-      this.setData({ notice: '음성 인식 시작 실패' });
-      return;
-    }
-    this.recognition = r;
-    this.setData({ voice: 'listening', heard: '', notice: '말씀하세요' });
-    this.refreshActions();
-    r.onresult = (event) => {
-      const res = event.results && event.results[event.resultIndex];
-      const transcript = res && res[0] ? String(res[0].transcript || '').trim() : '';
-      if (transcript) {
-        this.setData({ voice: 'confirm', heard: transcript, notice: '' });
-        this.refreshActions();
-      }
-    };
-    r.onerror = (event) => {
-      this.setData({ voice: 'idle', notice: '음성 인식 오류: ' + (event.error || '') });
-      this.refreshActions();
-    };
-    r.onend = () => {
-      this.recognition = null;
-      if (this.data.voice === 'listening') {
-        this.setData({ voice: 'idle', notice: '알아듣지 못했습니다' });
-        this.refreshActions();
-      }
-    };
-    try {
-      r.start();
-    } catch (e) {
-      this.setData({ voice: 'idle', notice: '마이크를 열 수 없습니다' });
-      this.refreshActions();
-    }
+    if (this.voice) this.voice.cancel();
+    this.setData({ mode: 'voice', actions: [], heard: '', voiceState: '듣는 중 · 말한 뒤 탭', notice: '' });
+    this.render();
+    this.voice = listen({
+      onState: (s) => {
+        const text = s === 'recording' ? '녹음 중 · 말한 뒤 탭 (최대 8초)' : s === 'transcribing' ? 'Mac 에서 받아쓰는 중' : '듣는 중 · 말한 뒤 탭';
+        this.setData({ voiceState: text });
+      },
+      onText: (text) => {
+        this.voice = null;
+        this.setData({ heard: text });
+        this.showActions('confirm', [{ id: 'send', label: '보내기' }, { id: 'retry', label: '다시' }, { id: 'cancel', label: '취소' }]);
+      },
+      onError: (msg) => {
+        this.voice = null;
+        this.setData({ notice: msg });
+        this.showActions('confirm', [{ id: 'retry', label: '다시' }, { id: 'cancel', label: '취소' }]);
+      },
+    });
   },
 
   async sendHeard() {
     const text = this.data.heard;
     if (!text) return;
-    this.setData({ voice: 'sending' });
-    await this.act('reply', { text }, '보냈습니다');
-    this.setData({ voice: 'idle', heard: '' });
-    this.refreshActions();
-  },
-
-  retry() {
-    this.setData({ voice: 'idle', heard: '' });
-    this.speak();
+    this.closeMenu();
+    await this.act('reply', { text }, '보냈습니다: ' + text);
+    this.setData({ heard: '' });
   },
 
   cancelVoice() {
-    if (this.recognition) {
-      try { this.recognition.abort(); } catch (e) { /* 무시 */ }
+    if (this.voice) {
+      this.voice.cancel();
+      this.voice = null;
     }
-    this.setData({ voice: 'idle', heard: '', notice: '' });
-    this.refreshActions();
+    this.setData({ heard: '', notice: '' });
+    this.closeMenu();
   },
 };
 </script>
@@ -253,10 +258,17 @@ export default {
   <view class="page">
     <view class="head">
       <text class="title">{{ title }}</text>
-      <text class="sub {{ waiting ? 'hot' : '' }}">{{ sub }}</text>
+      <view class="subrow">
+        <text class="sub {{ waiting ? 'hot' : '' }}">{{ sub }}</text>
+        <text class="pos">{{ pos }}</text>
+      </view>
     </view>
 
-    <view class="heard" ink:if="{{ voice === 'confirm' || voice === 'sending' }}">
+    <view class="center" ink:if="{{ mode === 'voice' }}">
+      <text class="big">🎤</text>
+      <text class="vs">{{ voiceState }}</text>
+    </view>
+    <view class="heard" ink:elif="{{ mode === 'confirm' && heard }}">
       <text class="heard-label">이렇게 보낼까요?</text>
       <text class="heard-text">{{ heard }}</text>
     </view>
@@ -275,6 +287,7 @@ export default {
         <text>{{ item.label }}</text>
       </view>
     </view>
+    <text class="hint {{ waiting ? 'hot' : '' }}" ink:elif="{{ hint }}">{{ hint }}</text>
   </view>
 </page>
 
@@ -303,6 +316,11 @@ export default {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.subrow {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+}
 .sub {
   font-size: 11px;
   color: rgba(64, 255, 94, 0.6);
@@ -310,6 +328,10 @@ export default {
 .sub.hot {
   color: #40ff5e;
   font-weight: 500;
+}
+.pos {
+  font-size: 11px;
+  color: rgba(64, 255, 94, 0.5);
 }
 .term {
   flex: 1;
@@ -328,10 +350,19 @@ export default {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.notice {
-  font-size: 11px;
-  color: rgba(64, 255, 94, 0.7);
-  margin: 2px 0;
+.center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.big {
+  font-size: 40px;
+}
+.vs {
+  font-size: 15px;
+  margin-top: 8px;
 }
 .heard {
   flex: 1;
@@ -348,6 +379,21 @@ export default {
 }
 .heard-text {
   font-size: 17px;
+}
+.notice {
+  font-size: 11px;
+  color: rgba(64, 255, 94, 0.8);
+  margin: 2px 0;
+}
+.hint {
+  font-size: 11px;
+  color: rgba(64, 255, 94, 0.55);
+  text-align: center;
+  margin-top: 3px;
+}
+.hint.hot {
+  color: #40ff5e;
+  font-weight: 500;
 }
 .actions {
   display: flex;
