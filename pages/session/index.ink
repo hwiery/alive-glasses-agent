@@ -21,9 +21,9 @@ import { listen } from '../../lib/voice.js';
 
 // 보이는 동안만 2초마다 새로고침 (메뉴·말하기 중에는 멈춤)
 const REFRESH_MS = 2000;
-// 한 화면에 보이는 터미널 줄 수, 한 번 쓸 때 움직이는 줄 수
-const VIEW_LINES = 15;
-const STEP = 7;
+// 읽기 화면(큰 글씨)과 터미널 화면의 한 화면 줄 수, 한 번 쓸 때 움직이는 줄 수
+const VIEW = { read: 10, term: 15 };
+const STEP = { read: 5, term: 7 };
 
 function keepIndent(line) {
   const m = /^ +/.exec(line);
@@ -39,6 +39,7 @@ export default {
     canReply: false,
     lines: [],
     pos: '',
+    big: true,
     // view: 보기(쓸기=스크롤, 탭=메뉴) / menu / voice / confirm
     mode: 'view',
     voiceState: '',
@@ -52,6 +53,9 @@ export default {
   onLoad(query) {
     const sessionId = (query && (query.sessionId || query.id)) || '';
     this.all = [];
+    this.readAll = [];
+    this.termAll = [];
+    this.view = 'read'; // read: 큰 글씨 요약 / term: 터미널 원본
     this.offset = 0; // 맨 아래에서 몇 줄 위인지 (0 = 맨 아래)
     this.setData({ sessionId });
   },
@@ -96,8 +100,9 @@ export default {
     this.loading = true;
     try {
       const d = await request('/api/sessions/' + this.data.sessionId);
-      const screen = d.glassScreen && d.glassScreen.length ? d.glassScreen : (d.glassText || '').split('\n');
-      this.all = screen;
+      this.termAll = d.glassScreen && d.glassScreen.length ? d.glassScreen : (d.glassText || '').split('\n');
+      this.readAll = d.readLines && d.readLines.length ? d.readLines : this.termAll;
+      this.all = this.view === 'read' ? this.readAll : this.termAll;
       this.setData({
         title: d.title || d.label,
         sub: d.project + ' · ' + d.stateText + (d.tool && d.state === 'waiting' ? ' · ' + d.tool : ''),
@@ -120,10 +125,21 @@ export default {
   /** 스크롤 위치에 맞춰 보이는 줄과 아래 안내를 그린다 */
   render() {
     const all = this.all || [];
-    const maxOffset = Math.max(0, all.length - VIEW_LINES);
-    this.offset = Math.min(Math.max(0, this.offset), maxOffset);
-    const end = all.length - this.offset;
-    const start = Math.max(0, end - VIEW_LINES);
+    const viewLines = VIEW[this.view];
+    const maxOffset = Math.max(0, all.length - viewLines);
+    let start;
+    let end;
+    if (this.view === 'read') {
+      // 읽기 화면은 문서처럼 위(요청)부터: top = 위에서 몇 줄 내려왔는지
+      this.top = Math.min(Math.max(0, this.top || 0), maxOffset);
+      start = this.top;
+      end = Math.min(all.length, start + viewLines);
+    } else {
+      // 터미널은 맨 아래(최신)부터
+      this.offset = Math.min(Math.max(0, this.offset), maxOffset);
+      end = all.length - this.offset;
+      start = Math.max(0, end - viewLines);
+    }
     const lines = all.slice(start, end).map((t, i) => ({ k: start + i, t: keepIndent(t) }));
     let hint;
     if (this.data.mode === 'view') {
@@ -131,7 +147,8 @@ export default {
     } else hint = '';
     this.setData({
       lines,
-      pos: all.length > VIEW_LINES ? (this.offset ? '↑' + this.offset + '줄 위' : '맨 아래') : '',
+      big: this.view === 'read',
+      pos: all.length > viewLines ? (start + 1) + '-' + end + ' / ' + all.length + '줄' : '',
       hint,
     });
   },
@@ -139,11 +156,11 @@ export default {
   openMenu() {
     let actions;
     if (this.data.canReply && this.data.waiting) {
-      actions = [{ id: 'approve', label: '허용' }, { id: 'deny', label: '거부' }, { id: 'speak', label: '말하기' }, { id: 'close', label: '닫기' }];
+      actions = [{ id: 'approve', label: '허용' }, { id: 'deny', label: '거부' }, { id: 'speak', label: '말하기' }, { id: 'toggle', label: this.view === 'read' ? '터미널' : '읽기' }];
     } else if (this.data.canReply) {
-      actions = [{ id: 'speak', label: '말로 지시' }, { id: 'bottom', label: '맨 아래로' }, { id: 'close', label: '닫기' }];
+      actions = [{ id: 'speak', label: '말로 지시' }, { id: 'toggle', label: this.view === 'read' ? '터미널' : '읽기' }, { id: 'close', label: '닫기' }];
     } else {
-      actions = [{ id: 'bottom', label: '맨 아래로' }, { id: 'close', label: '닫기' }];
+      actions = [{ id: 'toggle', label: this.view === 'read' ? '터미널' : '읽기' }, { id: 'close', label: '닫기' }];
     }
     this.showActions('menu', actions);
   },
@@ -172,6 +189,13 @@ export default {
     else if (a.id === 'deny') { this.closeMenu(); this.act('deny', {}, '거부했습니다'); }
     else if (a.id === 'speak') this.speak();
     else if (a.id === 'bottom') { this.offset = 0; this.closeMenu(); }
+    else if (a.id === 'toggle') {
+      this.view = this.view === 'read' ? 'term' : 'read';
+      this.all = this.view === 'read' ? this.readAll : this.termAll;
+      this.offset = 0;
+      this.top = 0;
+      this.closeMenu();
+    }
     else if (a.id === 'close') this.closeMenu();
     else if (a.id === 'send') this.sendHeard();
     else if (a.id === 'retry') this.speak();
@@ -181,6 +205,7 @@ export default {
   onKeyUp(event) {
     const code = event && event.code;
     if (code !== 'ArrowUp' && code !== 'ArrowDown' && code !== 'Enter') return;
+    // 쓸기 한 번에 ArrowUp+ArrowLeft / ArrowDown+ArrowRight 가 같이 오므로 Up/Down 만 쓴다
     if (event.preventDefault) event.preventDefault();
     const now = Date.now();
     if (code === 'Enter' && now - (this.lastEnter || 0) < 600) return;
@@ -189,8 +214,9 @@ export default {
     if (mode === 'view') {
       if (code === 'Enter') this.openMenu();
       else {
-        // 아래로 쓸기 = 최신 쪽, 위로 쓸기 = 이전 내용
-        this.offset += code === 'ArrowUp' ? STEP : -STEP;
+        // 읽기: 아래로 쓸기 = 다음 내용 / 터미널: 아래로 쓸기 = 최신 쪽
+        if (this.view === 'read') this.top = (this.top || 0) + (code === 'ArrowDown' ? STEP.read : -STEP.read);
+        else this.offset += code === 'ArrowUp' ? STEP.term : -STEP.term;
         this.render();
       }
     } else if (mode === 'voice') {
@@ -272,6 +298,9 @@ export default {
       <text class="heard-label">이렇게 보낼까요?</text>
       <text class="heard-text">{{ heard }}</text>
     </view>
+    <view class="read" ink:elif="{{ big }}">
+      <text class="rl" ink:for="{{ lines }}" ink:key="k">{{ item.t }}</text>
+    </view>
     <view class="term" ink:else>
       <text class="ln" ink:for="{{ lines }}" ink:key="k">{{ item.t }}</text>
     </view>
@@ -339,6 +368,20 @@ export default {
   flex-direction: column;
   justify-content: flex-end;
   overflow: hidden;
+}
+.read {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.rl {
+  font-size: 15px;
+  line-height: 22px;
+  height: 22px;
+  color: #40ff5e;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .ln {
   font-family: monospace;
