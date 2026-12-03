@@ -18,6 +18,13 @@ export default {
   },
 
   onShow() {
+    // 화면이 꺼졌다 켜져도 같은 코드로 계속 확인한다 (새 코드를 만들면 승인한 코드가 버려진다)
+    if (this.pairId && this.data.code) {
+      this.poll();
+      this.stop();
+      this.timer = setInterval(() => this.poll(), POLL_MS);
+      return;
+    }
     this.begin();
   },
 
