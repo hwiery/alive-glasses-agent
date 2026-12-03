@@ -1,7 +1,7 @@
 # Alive
 
 ## Identity
-- **Name**: Alive
+- **Name**: 세션
 - **Version**: 0.1.0
 - **Description**: open-alive 로 돌아가는 Claude Code 세션을 글래스에서 보고, 승인하고, 말로 답한다.
 
