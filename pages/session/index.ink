@@ -129,7 +129,7 @@ export default {
         waiting: d.state === 'waiting',
         lines: screen.map((t, i) => ({ k: i, t: keepIndent(t) })),
         canReply: d.canReply,
-        notice: d.canReply ? '' : (d.tab === 'dormant' ? '터미널이 꺼져 있음 · 보기만 가능' : '대시보드 밖 세션 · 보기만 가능'),
+        notice: d.canReply ? '' : (d.viewOnlyReason || '입력할 터미널 없음') + ' · 보기만 가능',
       });
     } catch (e) {
       if (e.status === 401) {

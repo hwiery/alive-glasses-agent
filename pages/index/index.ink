@@ -14,7 +14,8 @@ import { navKeyDown, navKeyUp, windowStart, activateOnce } from '../../lib/nav.j
 const REFRESH_MS = 3000;
 const VISIBLE = 5;
 const SETTINGS_ID = '__settings';
-const DOT = { waiting: '●', error: '●', active: '●', listening: '●', idle: '○', spawning: '◌' };
+// 모바일 상태 점: 승인·입력 대기·오류·작업 중은 채운 점, 대기 중은 빈 점, 시작 중은 점선
+const DOT = { approval: '●', waiting: '●', error: '●', working: '●', idle: '○', starting: '◌' };
 
 export default {
   data: {
@@ -58,10 +59,10 @@ export default {
       const data = await request('/api/sessions');
       const items = (data.sessions || []).slice(0, 30).map((s) => ({
         id: s.id,
-        dot: DOT[s.state] || '○',
-        hot: s.state === 'waiting',
+        dot: DOT[s.status] || '○',
+        hot: s.hot,
         stateText: s.stateText,
-        tool: s.state === 'active' || s.state === 'waiting' ? (s.tool || '') : '',
+        tool: s.tool || '',
         meta: s.project + ' · ' + s.ago,
         title: s.title,
       }));
@@ -72,7 +73,7 @@ export default {
       const waiting = items.filter((x) => x.hot).length;
       this.setData({
         hot: waiting > 0,
-        status: waiting ? '승인 필요 ' + waiting : '세션 ' + (items.length - 1),
+        status: waiting ? '응답 필요 ' + waiting : '세션 ' + (items.length - 1),
       });
       this.navSelect(sel);
     } catch (e) {
