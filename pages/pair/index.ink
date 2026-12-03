@@ -7,7 +7,7 @@
 
 <script setup>
 import wx from 'wx';
-import { request, setToken } from '../../lib/api.js';
+import { request, setToken, VERSION } from '../../lib/api.js';
 
 const POLL_MS = 3000;
 
@@ -15,6 +15,7 @@ export default {
   data: {
     code: '',
     message: '연결 코드를 받는 중',
+    version: 'v' + VERSION,
   },
 
   onShow() {
@@ -83,7 +84,7 @@ export default {
 
 <page>
   <view class="page">
-    <text class="title">Alive 연결</text>
+    <text class="title">Alive 연결 {{ version }}</text>
     <text class="code">{{ code }}</text>
     <text class="msg">{{ message }}</text>
     <button class="act"><text>새 코드</text></button>

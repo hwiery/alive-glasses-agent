@@ -7,7 +7,7 @@
 
 <script setup>
 import wx from 'wx';
-import { request, getToken, STATE_MARK } from '../../lib/api.js';
+import { request, getToken, STATE_MARK, VERSION } from '../../lib/api.js';
 import { navKeyDown, navKeyUp, windowStart, activateOnce } from '../../lib/nav.js';
 
 const REFRESH_MS = 6000;
@@ -19,6 +19,7 @@ export default {
     rows: [],
     sel: 0,
     status: '불러오는 중',
+    version: 'v' + VERSION,
     waitingCount: 0,
     more: '',
   },
@@ -121,7 +122,7 @@ export default {
 <page>
   <view class="page">
     <view class="head">
-      <text class="title">Alive</text>
+      <text class="title">Alive <text class="ver">{{ version }}</text></text>
       <text class="status {{ waitingCount ? 'hot' : '' }}">{{ status }}</text>
     </view>
     <view class="list">
@@ -163,6 +164,10 @@ export default {
 .title {
   font-size: 22px;
   font-weight: 500;
+}
+.ver {
+  font-size: 11px;
+  color: rgba(64, 255, 94, 0.5);
 }
 .status {
   font-size: 12px;
