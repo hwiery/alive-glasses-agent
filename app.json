@@ -7,7 +7,7 @@
     "pages/pair/index"
   ],
   "window": {
-    "navigationBarTitleText": "세션"
+    "navigationBarTitleText": "Open Alive"
   },
   "permissions": [
     "RECORD_AUDIO",

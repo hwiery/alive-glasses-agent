@@ -59,7 +59,7 @@ export default {
 
 <page>
   <view class="page">
-    <text class="name">세션</text>
+    <text class="name">Open Alive</text>
     <text class="ver">{{ version }}</text>
     <text class="sub">Claude Code 세션 · open-alive</text>
     <text class="status {{ failed ? 'bad' : '' }}">{{ status }}</text>
