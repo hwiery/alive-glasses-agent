@@ -1,0 +1,12 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/session/index",
+    "pages/settings/index",
+    "pages/pair/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "Alive"
+  },
+  "permissions": ["RECORD_AUDIO", "INTERNET"]
+}

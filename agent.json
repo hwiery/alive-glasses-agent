@@ -1,0 +1,5 @@
+{
+  "agentName": "Alive",
+  "agentDesc": "Claude Code 세션을 글래스에서 보고, 승인하고, 말로 답한다",
+  "agentPrompt": "사용자가 Claude Code 세션 상태를 묻거나 승인, 답장을 원하면 이 에이전트를 연다."
+}
