@@ -1,27 +1,29 @@
 <script def>
 {
   "navigationBarTitleText": "Alive",
-  "description": "Claude Code 세션 목록. 응답이 필요한 세션이 맨 위에 온다."
+  "description": "Claude Code 세션 목록. 모바일 open-alive 와 같은 카드 모양. 승인 필요가 맨 위."
 }
 </script>
 
 <script setup>
 import wx from 'wx';
-import { request, getToken, STATE_MARK, VERSION } from '../../lib/api.js';
+import { request, getToken, VERSION } from '../../lib/api.js';
 import { navKeyDown, navKeyUp, windowStart, activateOnce } from '../../lib/nav.js';
 
-const REFRESH_MS = 6000;
-const VISIBLE = 6;
+// 보이는 동안만 3초마다 새로고침 (배터리)
+const REFRESH_MS = 3000;
+const VISIBLE = 5;
 const SETTINGS_ID = '__settings';
+const DOT = { waiting: '●', error: '●', active: '●', listening: '●', idle: '○', spawning: '◌' };
 
 export default {
   data: {
     rows: [],
     sel: 0,
     status: '불러오는 중',
-    version: 'v' + VERSION,
-    waitingCount: 0,
+    hot: false,
     more: '',
+    version: 'v' + VERSION,
   },
 
   onShow() {
@@ -30,7 +32,8 @@ export default {
       return;
     }
     this.load();
-    this.startTimer();
+    this.stopTimer();
+    this.timer = setInterval(() => this.load(), REFRESH_MS);
   },
 
   onHide() {
@@ -41,11 +44,6 @@ export default {
     this.stopTimer();
   },
 
-  startTimer() {
-    this.stopTimer();
-    this.timer = setInterval(() => this.load(), REFRESH_MS);
-  },
-
   stopTimer() {
     if (this.timer) {
       clearInterval(this.timer);
@@ -54,24 +52,27 @@ export default {
   },
 
   async load() {
+    if (this.loading) return;
+    this.loading = true;
     try {
       const data = await request('/api/sessions');
-      const items = (data.sessions || []).slice(0, 20).map((s) => ({
+      const items = (data.sessions || []).slice(0, 30).map((s) => ({
         id: s.id,
-        label: (s.pinned ? '* ' : '') + s.label,
-        mark: STATE_MARK[s.state] || '-',
+        dot: DOT[s.state] || '○',
+        hot: s.state === 'waiting',
         stateText: s.stateText,
+        tool: s.state === 'active' || s.state === 'waiting' ? (s.tool || '') : '',
+        meta: s.project + ' · ' + s.ago,
+        title: s.title,
       }));
-      items.push({ id: SETTINGS_ID, label: '설정', mark: '', stateText: '' });
+      items.push({ id: SETTINGS_ID, dot: '', hot: false, stateText: '설정', tool: '', meta: '', title: '알림 켜기·끄기' });
       this.items = items;
-      // 새로고침으로 순서가 바뀌어도 같은 세션을 계속 가리킨다
-      const keepId = this.selId;
-      let sel = keepId ? items.findIndex((x) => x.id === keepId) : 0;
+      let sel = this.selId ? items.findIndex((x) => x.id === this.selId) : 0;
       if (sel < 0) sel = 0;
-      const waitingCount = items.filter((s) => s.mark === '!').length;
+      const waiting = items.filter((x) => x.hot).length;
       this.setData({
-        waitingCount,
-        status: items.length > 1 ? (waitingCount ? '응답 필요 ' + waitingCount : '세션 ' + (items.length - 1)) : '최근 세션 없음',
+        hot: waiting > 0,
+        status: waiting ? '승인 필요 ' + waiting : '세션 ' + (items.length - 1),
       });
       this.navSelect(sel);
     } catch (e) {
@@ -80,6 +81,8 @@ export default {
         return;
       }
       this.setData({ status: e.message || '불러오기 실패' });
+    } finally {
+      this.loading = false;
     }
   },
 
@@ -92,8 +95,7 @@ export default {
     this.selId = items[sel] ? items[sel].id : null;
     const start = windowStart(sel, items.length, VISIBLE);
     const rows = items.slice(start, start + VISIBLE).map((x, i) => ({ ...x, on: start + i === sel }));
-    const hidden = items.length - rows.length;
-    this.setData({ rows, sel, more: hidden > 0 ? (sel + 1) + '/' + items.length : '' });
+    this.setData({ rows, sel, more: items.length > VISIBLE ? (sel + 1) + '/' + items.length : '' });
   },
 
   navActivate(i) {
@@ -110,32 +112,26 @@ export default {
   onKeyUp(event) {
     navKeyUp(this, event);
   },
-
-  tapRow(event) {
-    const id = event.currentTarget.dataset.id;
-    const i = (this.items || []).findIndex((x) => x.id === id);
-    if (i >= 0) activateOnce(() => this.navActivate(i));
-  },
 };
 </script>
 
 <page>
   <view class="page">
     <view class="head">
-      <text class="title">Alive <text class="ver">{{ version }}</text></text>
-      <text class="status {{ waitingCount ? 'hot' : '' }}">{{ status }}</text>
+      <view class="brand"><text class="title">Alive</text><text class="ver">{{ version }}</text></view>
+      <text class="status {{ hot ? 'hot' : '' }}">{{ status }}</text>
     </view>
-    <view class="list">
-      <view
-        class="item {{ item.on ? 'on' : '' }}"
-        ink:for="{{ rows }}"
-        ink:key="id"
-        data-id="{{ item.id }}"
-      >
-        <text class="mark">{{ item.on ? '▶' : item.mark }}</text>
-        <text class="name">{{ item.label }}</text>
-        <text class="state">{{ item.stateText }}</text>
+    <view
+      class="card {{ item.on ? 'on' : '' }}"
+      ink:for="{{ rows }}"
+      ink:key="id"
+    >
+      <view class="line1">
+        <text class="st {{ item.hot ? 'hot' : '' }}">{{ item.dot }} {{ item.stateText }}</text>
+        <text class="tool">{{ item.tool }}</text>
+        <text class="meta">{{ item.meta }}</text>
       </view>
+      <text class="ttl">{{ item.title }}</text>
     </view>
     <text class="more" ink:if="{{ more }}">{{ more }}</text>
   </view>
@@ -145,7 +141,7 @@ export default {
 .page {
   width: 100%;
   height: 100%;
-  padding: 12px 16px;
+  padding: 8px 12px;
   box-sizing: border-box;
   background: #000000;
   color: #40ff5e;
@@ -157,17 +153,23 @@ export default {
   flex-direction: row;
   align-items: baseline;
   justify-content: space-between;
-  border-bottom: 1px solid rgba(64, 255, 94, 0.3);
-  padding-bottom: 6px;
-  margin-bottom: 6px;
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(64, 255, 94, 0.25);
 }
 .title {
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 500;
 }
+.brand {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+}
 .ver {
-  font-size: 11px;
-  color: rgba(64, 255, 94, 0.5);
+  margin-left: 6px;
+  font-size: 10px;
+  color: rgba(64, 255, 94, 0.45);
 }
 .status {
   font-size: 12px;
@@ -175,46 +177,61 @@ export default {
 }
 .status.hot {
   color: #40ff5e;
+  font-weight: 500;
 }
-.list {
+.card {
   display: flex;
   flex-direction: column;
-}
-.item {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  height: 36px;
-  padding: 0 10px;
+  height: 52px;
+  padding: 5px 10px;
   margin: 2px 0;
-  border: 1px solid rgba(64, 255, 94, 0.2);
-  border-radius: 6px;
+  box-sizing: border-box;
+  border: 1px solid rgba(64, 255, 94, 0.22);
+  border-radius: 8px;
 }
-.item.on {
+.card.on {
   border: 2px solid #40ff5e;
   background-color: rgba(64, 255, 94, 0.12);
 }
-.mark {
-  width: 18px;
-  font-size: 13px;
-  font-weight: 500;
+.line1 {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: 16px;
 }
-.name {
+.st {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(64, 255, 94, 0.75);
+}
+.st.hot {
+  color: #40ff5e;
+}
+.tool {
+  font-size: 11px;
+  color: rgba(64, 255, 94, 0.55);
+  margin-left: 6px;
+}
+.meta {
   flex: 1;
-  font-size: 16px;
+  font-size: 11px;
+  color: rgba(64, 255, 94, 0.55);
+  text-align: right;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.state {
-  font-size: 12px;
-  color: rgba(64, 255, 94, 0.7);
-  margin-left: 8px;
+.ttl {
+  font-size: 15px;
+  font-weight: 500;
+  margin-top: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .more {
   font-size: 10px;
-  color: rgba(64, 255, 94, 0.5);
+  color: rgba(64, 255, 94, 0.45);
   text-align: right;
-  margin-top: 2px;
 }
 </style>

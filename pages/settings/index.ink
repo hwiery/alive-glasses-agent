@@ -16,7 +16,6 @@ const ROWS = [
   { key: 'events.question', label: '질문' },
   { key: 'events.done', label: '작업 완료' },
   { key: 'events.error', label: '오류' },
-  { key: 'clearPins', label: '고정 모두 해제' },
   { key: 'unpair', label: '연결 다시 하기' },
 ];
 
